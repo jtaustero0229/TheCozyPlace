@@ -1,4 +1,4 @@
--- Run once, after the migration and after adding the three people under Authentication > Users.
+-- Run once, after the files in migrations and after adding the three people under Authentication > Users.
 -- Replace the three email addresses first.
 insert into public.members (user_id, name, role)
 select u.id, p.name, p.role
@@ -16,7 +16,7 @@ declare i int; r uuid;
 begin
   if exists (select 1 from public.rooms) then return; end if;
   for i in 1..7 loop
-    insert into public.rooms (name) values ('Room ' || i) returning id into r;
+    insert into public.rooms (name, color) values ('Room ' || i, (array['#007f9e','#e07a1f','#b8336a','#4a63d8','#2e9e5b','#8a4fd3','#e3b505'])[i]) returning id into r;
     insert into public.room_terms values (r, '2000-01-01', case when i <= 4 then 'owned' else 'partner' end, case when i <= 4 then 100 else 40 end);
   end loop;
 end $$;

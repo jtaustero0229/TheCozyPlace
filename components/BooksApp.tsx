@@ -1,11 +1,12 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { type Books, type Line, type Room, type Totals, AUTO, CATEGORIES, SOURCES, dayName, lineTotal, lines, num, periodEnd, periodName, peso, shortMonth, split, stay, sum, termOn, today, totals, utilities } from "@/lib/rules";
+import { type Books, type Line, type Room, type Totals, AUTO, CATEGORIES, SOURCES, dayName, lineTotal, lines, num, periodEnd, periodName, peso, shortMonth, split, stay, sum, termOn, today, totals, utilities, who } from "@/lib/rules";
+import Calendar, { type CalState } from "./Calendar";
 import Forms, { type Draft } from "./Forms";
 import { signOut } from "./NoAccess";
 
-const VIEWS = ["overview", "income", "expenses", "rooms", "reports"] as const;
+const VIEWS = ["overview", "calendar", "income", "expenses", "rooms", "reports"] as const;
 const C = { ours: "var(--ours)", partner: "var(--partner)", exp: "var(--exp)" };
 const pct = (x: number, of: number) => `${(Math.max(0, x) / Math.max(1, of)) * 100}%`;
 const Key = ({ items }: { items: [string, string][] }) => <div className="key">{items.map(([n, c]) => <span key={n} style={{ "--c": c } as React.CSSProperties}>{n}</span>)}</div>;
@@ -16,6 +17,7 @@ export default function BooksApp({ data }: { data: Books }) {
   const router = useRouter(), edit = data.role === "manager";
   const [view, setView] = useState("overview"), [period, setPeriod] = useState(() => today().slice(0, 7));
   const [room, setRoom] = useState(""), [kind, setKind] = useState(""), [draft, setDraft] = useState<Draft | null>(null), [toast, setToast] = useState("");
+  const [cal, setCal] = useState<CalState>(() => ({ mode: "month", date: today(), room: "" }));
   const all = useMemo(() => lines(data), [data]);
   const months = useMemo(() => [...new Set([period.length === 7 ? period : today().slice(0, 7), today().slice(0, 7), ...data.bookings.map((b) => b.paid_on.slice(0, 7)), ...data.expenses.map((e) => e.spent_on.slice(0, 7))])].sort(), [data, period]);
   const byId = (id: string) => data.rooms.find((r) => r.id === id);
@@ -29,7 +31,7 @@ export default function BooksApp({ data }: { data: Books }) {
   const open = (v: string, r = "", k = "") => { setRoom(r); setKind(k); window.location.hash = v; };
   const done = (m: string, date?: string) => {
     setDraft(null);
-    if (date && !date.startsWith(period)) { setPeriod(date.slice(0, 7)); m += `, now showing ${periodName(date.slice(0, 7))}`; }
+    if (date && view !== "calendar" && !date.startsWith(period)) { setPeriod(date.slice(0, 7)); m += `, now showing ${periodName(date.slice(0, 7))}`; }
     setToast(m); router.refresh();
   };
 
@@ -71,8 +73,8 @@ export default function BooksApp({ data }: { data: Books }) {
     const list = data.bookings.filter((b) => b.paid_on.startsWith(period) && (only ? b.room_id === only : (!room || b.room_id === room) && (!kind || b.source === kind))).sort((a, b) => (a.paid_on < b.paid_on ? 1 : -1));
     const s = list.map((b) => split(byId(b.room_id)!, b.paid_on, b.payout)), add = (f: (i: number) => number) => peso(list.reduce((a, _, i) => a + f(i), 0));
     const table = list.length ? <table className="stack"><thead><tr><th>Paid</th><th>Room</th><th className="n">Nights</th><th className="n">Final payout</th><th className="n">{themName}</th><th className="n">{usName}</th><th className="n">Utilities</th>{edit && <th><span hidden>Change</span></th>}</tr></thead>
-      <tbody>{list.map((b, i) => { const n = byId(b.room_id)!.name; return <tr key={b.id}><td data-l="Paid">{dayName(b.paid_on)}</td><td data-l="Room">{n}<small className="dim" style={{ display: "block" }}>{b.source}, {stay(b)}{b.note && `, ${b.note}`}</small></td><td className="n" data-l="Nights">{b.nights}</td><td className="n" data-l="Final payout">{num(b.payout)}</td><td className="n" data-l={themName}><Dash v={s[i].partner} /></td><td className="n" data-l={usName}><Dash v={s[i].ours} /></td><td className="n" data-l="Utilities"><Dash v={utilities(b)} /></td>
-        {edit && <td className="n"><button className="text" aria-label={`Edit ${n}, ${stay(b)}`} onClick={() => setDraft({ kind: "income", row: b })}>Edit</button><button className="text" aria-label={`Delete ${n}, ${stay(b)}`} onClick={() => setDraft({ kind: "delete", table: "bookings", id: b.id, text: `${n}, ${stay(b)}, ${peso(b.payout)}${utilities(b) ? `, and its ${peso(utilities(b))} utility charge` : ""}` })}>Delete</button></td>}</tr>; })}
+      <tbody>{list.map((b, i) => { const n = byId(b.room_id)!.name; return <tr key={b.id}><td data-l="Paid">{dayName(b.paid_on)}</td><td data-l="Room"><i className="sw" style={{ background: byId(b.room_id)!.color }} />{n}<small className="dim" style={{ display: "block" }}>{who(b)}, {stay(b)}{b.note && `, ${b.note}`}</small></td><td className="n" data-l="Nights">{b.nights}</td><td className="n" data-l="Final payout">{num(b.payout)}</td><td className="n" data-l={themName}><Dash v={s[i].partner} /></td><td className="n" data-l={usName}><Dash v={s[i].ours} /></td><td className="n" data-l="Utilities"><Dash v={utilities(b)} /></td>
+        {edit && <td className="n"><button className="text" aria-label={`Edit ${n}, ${stay(b)}`} onClick={() => setDraft({ kind: "income", row: b })}>Edit</button><button className="text" aria-label={`Delete ${n}, ${stay(b)}`} onClick={() => setDraft({ kind: "delete", table: "bookings", id: b.id, text: `${n}, ${who(b)}, ${stay(b)}, ${peso(b.payout)}${utilities(b) ? `, and its ${peso(utilities(b))} utility charge` : ""}` })}>Delete</button></td>}</tr>; })}
         <tr className="all"><td>Total</td><td /><td className="n" data-l="Nights">{list.reduce((a, b) => a + b.nights, 0)}</td><td className="n" data-l="Final payout">{add((i) => list[i].payout)}</td><td className="n" data-l={themName}>{add((i) => s[i].partner)}</td><td className="n" data-l={usName}>{add((i) => s[i].ours)}</td><td className="n" data-l="Utilities">{add((i) => utilities(list[i]))}</td>{edit && <td />}</tr></tbody></table> : none("income");
     if (only) return table;
     return <section className="band sec"><div className="head"><div><h1>Income</h1><p>{periodName(period)}. The split is worked out on the final payout.</p></div>{filters(SOURCES, "All sources")}</div>{table}</section>;
@@ -90,7 +92,7 @@ export default function BooksApp({ data }: { data: Books }) {
   function Rooms() {
     const n = (t: string) => data.rooms.filter((r) => r.active && termOn(r, today()).type === t).length;
     return <section className="band sec"><div className="head"><div><h1>Rooms</h1><p>{edit ? `${n("owned")} owned and ${n("partner")} from your partner. The tags decide whether the split and the automatic utility charge apply.` : "The rooms you share with the business."}</p></div>{edit && <button className="main" onClick={() => setDraft({ kind: "room" })}>Add room</button>}</div>
-      <div className="cards">{data.rooms.map((r) => { const t = T(r); return <article className="card" key={r.id}><div><h2>{r.name}</h2>{tag(r, today())}{!r.active && <span className="dim"> (not in use)</span>}<br /><span className="tag dot" style={{ "--c": r.auto_utilities ? C.exp : "var(--line)" } as React.CSSProperties}>{r.auto_utilities ? `Auto utilities, ${peso(r.utility_rate)} a night` : "No auto utilities"}</span></div>
+      <div className="cards">{data.rooms.map((r) => { const t = T(r); return <article className="card" key={r.id}><div><h2><i className="sw" style={{ background: r.color }} />{r.name}</h2>{tag(r, today())}{!r.active && <span className="dim"> (not in use)</span>}<br /><span className="tag dot" style={{ "--c": r.auto_utilities ? C.exp : "var(--line)" } as React.CSSProperties}>{r.auto_utilities ? `Auto utilities, ${peso(r.utility_rate)} a night` : "No auto utilities"}</span></div>
         <dl><dt>Final payout</dt><dd>{peso(t.pay)}</dd><dt>{edit ? "Our income" : "Your share"}</dt><dd>{peso(edit ? t.ours : t.partner)}</dd><dt>Expenses</dt><dd>{peso(t.exp)}</dd></dl>
         <div className="act">{edit && <button onClick={() => setDraft({ kind: "room", row: r })}>Edit room and tags</button>}<button className="text" onClick={() => open(`room-${r.id}`)}>Report</button></div></article>; })}</div><p className="note">Figures are for {periodName(period)}.</p></section>;
   }
@@ -123,11 +125,11 @@ export default function BooksApp({ data }: { data: Books }) {
   return <>
     <header className="top"><div className="band"><div className="bar">
       <span className="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 13 14 3l11 10v12H3z" fill="#fff" /><path d="M11 25v-8a3 3 0 0 1 6 0v8z" fill="#d9822b" /></svg>HomeStay</span>
-      <select id="period" aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value)}><optgroup label="Month">{[...months].reverse().map((m) => <option key={m} value={m}>{periodName(m)}</option>)}</optgroup><optgroup label="Whole year">{[...new Set([...months.map((m) => m.slice(0, 4)), period.slice(0, 4)])].reverse().map((y) => <option key={y} value={y}>Year {y}</option>)}</optgroup></select>
-      {edit && data.rooms.length > 0 && <><button className="main" onClick={() => setDraft({ kind: "income", room })}>Add income</button><button onClick={() => setDraft({ kind: "expense", room })}>Add expense</button></>}
+      {view !== "calendar" && <select id="period" aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value)}><optgroup label="Month">{[...months].reverse().map((m) => <option key={m} value={m}>{periodName(m)}</option>)}</optgroup><optgroup label="Whole year">{[...new Set([...months.map((m) => m.slice(0, 4)), period.slice(0, 4)])].reverse().map((y) => <option key={y} value={y}>Year {y}</option>)}</optgroup></select>}
+      {edit && data.rooms.length > 0 && <><button className="main" onClick={() => setDraft({ kind: "income", room: view === "calendar" ? cal.room : room })}>Add income</button><button onClick={() => setDraft({ kind: "expense", room: view === "calendar" ? cal.room : room })}>Add expense</button></>}
       <nav aria-label="Main">{VIEWS.map((v) => <button key={v} aria-current={v === tab ? "page" : undefined} onClick={() => open(v)}>{v[0].toUpperCase() + v.slice(1)}</button>)}</nav>
     </div></div></header>
-    <main>{current ? RoomReport({ r: current }) : view === "income" ? Income({}) : view === "expenses" ? Expenses() : view === "rooms" ? Rooms() : tab === "reports" ? Reports() : Overview()}</main>
+    <main>{view === "calendar" ? <Calendar data={data} all={all} cal={cal} setCal={setCal} setDraft={setDraft} /> : current ? RoomReport({ r: current }) : view === "income" ? Income({}) : view === "expenses" ? Expenses() : view === "rooms" ? Rooms() : tab === "reports" ? Reports() : Overview()}</main>
     <footer className="band"><p>Signed in as {data.email}{edit ? "" : ", view only"}</p><div className="act" style={{ marginTop: 8 }}><button className="text" onClick={() => setDraft({ kind: "password" })}>Change password</button><button className="text" onClick={signOut}>Sign out</button></div></footer>
     {draft && <Forms d={draft} data={data} done={done} close={() => setDraft(null)} />}
     <div id="toast" role="status" hidden={!toast}><span>{toast}</span></div>

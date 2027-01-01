@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 const file = (p: string) => readFileSync(new URL(`../supabase/${p}`, import.meta.url), "utf8");
 const ME = "00000000-0000-0000-0000-000000000001", VIEW = "00000000-0000-0000-0000-000000000003", STRANGER = "00000000-0000-0000-0000-000000000009";
+const MORE = "migrations/20270101000000_room_color_guest_name.sql";
 let db: PGlite;
 let room: Record<string, string> = {};
 
@@ -27,6 +28,7 @@ beforeAll(async () => {
     grant usage on schema auth, public to anon, authenticated;
     insert into auth.users values ('${ME}','you@example.com'),('00000000-0000-0000-0000-000000000002','second@example.com'),('${VIEW}','partner@example.com'),('${STRANGER}','x@example.com');`);
   await db.exec(`begin; ${file("migrations/20261230000000_init.sql")} commit;`);
+  await db.exec(file(MORE));
   await db.exec(file("first-setup.sql"));
   for (const r of (await db.query<any>("select id, name from rooms")).rows) room[r.name] = r.id;
 });
@@ -95,5 +97,29 @@ describe("changing a room's tag", () => {
   });
   it("refuses two rooms with the same name", async () => {
     await expect(as(ME, "select save_room(null,'room 1',true,true,0,'owned',100,'2026-12-01')")).rejects.toMatchObject({ code: "23505" });
+  });
+});
+
+describe("room colours and guest names", () => {
+  const OLD = "select save_room(p_id => $1, p_name => $2, p_active => true, p_auto => true, p_rate => 30000, p_type => 'owned', p_share => 100, p_from => '2026-12-01')";
+  it("gives every room its own colour and keeps it when an older app saves the room", async () => {
+    const before = await as(ME, "select name, color from rooms order by name");
+    expect(new Set(before.map((r) => r.color)).size).toBe(7);
+    await as(ME, OLD, [room["Room 2"], "Room 2"]);
+    expect((await as(ME, "select color from rooms where name='Room 2'"))[0].color).toBe(before[1].color);
+  });
+  it("saves a picked colour and refuses anything that isn't one", async () => {
+    await as(ME, "select save_room($1,'Room 2',true,true,30000,'owned',100,'2026-12-01','#ABCDEF')", [room["Room 2"]]);
+    expect((await as(ME, "select color from rooms where name='Room 2'"))[0].color).toBe("#abcdef");
+    await expect(as(ME, "select save_room($1,'Room 2',true,true,30000,'owned',100,'2026-12-01','red')", [room["Room 2"]])).rejects.toMatchObject({ code: "23514" });
+  });
+  it("updates a database that already has records, twice over, without losing any", async () => {
+    const d = new PGlite({ extensions: { btree_gist } });
+    await d.exec(`create role anon; create role authenticated; create schema auth; create table auth.users (id uuid primary key, email text); create function auth.uid() returns uuid language sql as 'select null::uuid';`);
+    await d.exec(file("migrations/20261230000000_init.sql"));
+    await d.exec(`insert into rooms (name) values ('A'),('B'); insert into bookings (room_id, source, check_in, check_out, payout, paid_on) select id,'Direct','2026-12-01','2026-12-03',5000,'2026-12-01' from rooms;`);
+    await d.exec(file(MORE)); await d.exec("update rooms set color='#123456' where name='A'"); await d.exec(file(MORE));
+    expect((await d.query("select name, color from rooms order by name")).rows).toEqual([{ name: "A", color: "#123456" }, { name: "B", color: "#e07a1f" }]);
+    expect((await d.query("select payout::int p, guest_name g from bookings")).rows).toEqual([{ p: 5000, g: "" }, { p: 5000, g: "" }]);
   });
 });

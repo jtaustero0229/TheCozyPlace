@@ -27,8 +27,8 @@ export default async function Page() {
   const email = String(auth.claims.email ?? "");
   if (!me) return <NoAccess email={email} />;
   const [rooms, bookings, expenses] = await Promise.all([
-    all<Room>((a, b) => db.from("rooms").select("id,name,active,auto_utilities,utility_rate,room_terms(from_month,type,our_share)").order("created_at").order("name").order("id").range(a, b)),
-    all<Booking>((a, b) => db.from("bookings").select("id,room_id,source,check_in,check_out,nights,payout,fee,utility_rate,paid_on,note").order("id").range(a, b)),
+    all<Room>((a, b) => db.from("rooms").select("id,name,color,active,auto_utilities,utility_rate,room_terms(from_month,type,our_share)").order("created_at").order("name").order("id").range(a, b)),
+    all<Booking>((a, b) => db.from("bookings").select("id,room_id,source,guest_name,check_in,check_out,nights,payout,fee,utility_rate,paid_on,note").order("id").range(a, b)),
     all<Expense>((a, b) => db.from("expenses").select("id,spent_on,category,note,expense_rooms(room_id,amount)").order("id").range(a, b)),
   ]);
   return <BooksApp data={{ role: me.role as Role, email, rooms, bookings, expenses }} />;

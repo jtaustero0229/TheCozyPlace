@@ -1,7 +1,7 @@
 // HomeStay's money rules. Amounts are whole centavos.
 export type Term = { from_month: string; type: "owned" | "partner"; our_share: number };
-export type Room = { id: string; name: string; active: boolean; auto_utilities: boolean; utility_rate: number; room_terms: Term[] };
-export type Booking = { id: string; room_id: string; source: string; check_in: string; check_out: string; nights: number; payout: number; fee: number; utility_rate: number; paid_on: string; note: string };
+export type Room = { id: string; name: string; color: string; active: boolean; auto_utilities: boolean; utility_rate: number; room_terms: Term[] };
+export type Booking = { id: string; room_id: string; source: string; guest_name: string; check_in: string; check_out: string; nights: number; payout: number; fee: number; utility_rate: number; paid_on: string; note: string };
 export type Expense = { id: string; spent_on: string; category: string; note: string; expense_rooms: { room_id: string; amount: number }[] };
 export type Role = "manager" | "viewer";
 export type Books = { role: Role; email: string; rooms: Room[]; bookings: Booking[]; expenses: Expense[] };
@@ -10,6 +10,15 @@ export const AUTO = "Auto utilities";
 export const CATEGORIES = ["Electricity", "Water", "Internet", "Cleaning", "Repairs", "Supplies", "Association dues", "Other"];
 export const SOURCES = ["Airbnb", "Direct", "Other site"];
 export const DEFAULT_RATE = 30000;
+export const ROOM_COLORS: [string, string][] = [["#007f9e", "Teal"], ["#e07a1f", "Orange"], ["#b8336a", "Berry"], ["#4a63d8", "Blue"], ["#2e9e5b", "Green"], ["#8a4fd3", "Purple"], ["#e3b505", "Yellow"], ["#8c5a3c", "Brown"], ["#d8362a", "Red"], ["#5f7480", "Grey"]];
+/** Dark or white text, whichever is easier to read on a room's colour. */
+export function inkOn(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (l + 0.05) >= (l + 0.05) / 0.0573 ? "#ffffff" : "#0a1a1e"; // 0.0573 is the dark ink's own luminance + 0.05
+}
+/** "Airbnb, Maria Santos", or just the source when no name was entered. */
+export const who = (b: Pick<Booking, "source" | "guest_name">) => b.source + (b.guest_name ? `, ${b.guest_name}` : "");
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const nf = new Intl.NumberFormat("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -69,3 +78,50 @@ export const sum = (l: Totals[]) => l.reduce((a, b) => { for (const k in a) a[k 
 /** Bookings in the same room that share a night. The check-out day is free for the next guest. */
 export const overlaps = (all: Booking[], id: string | undefined, room: string, a: string, b: string) =>
   nightsBetween(a, b) > 0 ? all.filter((x) => x.id !== id && x.room_id === room && x.check_in < b && a < x.check_out).sort((x, y) => (x.check_in < y.check_in ? -1 : 1)) : [];
+
+// Calendar dates, always "YYYY-MM-DD" text so no time zone can shift them.
+export type CalMode = "day" | "week" | "month" | "year";
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+export const addDays = (d: string, n: number) => iso(utc(d) + n * 864e5);
+/** Moves by whole months and stays inside the target month (31 Jan + 1 is 28 or 29 Feb). */
+export function addMonths(d: string, n: number) {
+  const m = +d.slice(0, 4) * 12 + (+d.slice(5, 7) - 1) + n, y = Math.floor(m / 12), k = m - y * 12;
+  const last = new Date(Date.UTC(y, k + 1, 0)).getUTCDate();
+  return iso(Date.UTC(y, k, Math.min(+d.slice(8), last)));
+}
+export const step = (d: string, mode: CalMode, n: number) => (mode === "day" ? addDays(d, n) : mode === "week" ? addDays(d, 7 * n) : addMonths(d, mode === "month" ? n : 12 * n));
+export const weekday = (d: string) => new Date(utc(d)).getUTCDay();
+export const weekOf = (d: string) => Array.from({ length: 7 }, (_, i) => addDays(d, i - weekday(d)));
+/** The Sunday-to-Saturday weeks that cover a month. */
+export function weeksOf(month: string) {
+  const out: string[][] = [];
+  for (let w = weekOf(`${month}-01`); w[0].slice(0, 7) <= month; w = weekOf(addDays(w[0], 7))) out.push(w);
+  return out;
+}
+export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export function calTitle(d: string, mode: CalMode) {
+  if (mode === "year") return d.slice(0, 4);
+  if (mode === "month") return periodName(d.slice(0, 7));
+  if (mode === "day") return `${LONG[weekday(d)]}, ${dayName(d)}`;
+  const w = weekOf(d);
+  return `${dayName(w[0]).slice(0, w[0].slice(0, 4) === w[6].slice(0, 4) ? -5 : undefined)} to ${dayName(w[6])}`;
+}
+/** The guest sleeps there that night. The check-out day itself is free. */
+export const staysOn = (b: Booking, d: string) => b.check_in <= d && d < b.check_out;
+/** Where a stay sits in a week: 0 to 7, starting in the afternoon of check-in and ending at midday of check-out. */
+export function spanIn(b: Booking, week: string[]) {
+  if (b.check_out < week[0] || b.check_in > week[6]) return null;
+  const from = b.check_in < week[0] ? 0 : nightsBetween(week[0], b.check_in) + 0.56, to = b.check_out > week[6] ? 7 : nightsBetween(week[0], b.check_out) + 0.44;
+  return { from, to };
+}
+/** Puts overlapping bars on separate lines, using as few lines as possible. */
+export function lanes<T extends { from: number; to: number }>(bars: T[]) {
+  const ends: number[] = [];
+  return [...bars].sort((a, b) => a.from - b.from || b.to - a.to).map((b) => {
+    let lane = ends.findIndex((e) => e <= b.from);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = b.to;
+    return { ...b, lane };
+  });
+}
